@@ -1,0 +1,165 @@
+{
+  "evaluation_rows_note": "Test MAE and RMSE are evaluated on the 670 recorded hourly rows in data/hour.csv across the 28-day test period (2012-12-04 to 2012-12-31).",
+  "model_comparison": [
+    {
+      "model": "Same Hour Last Week (Baseline)",
+      "category": "Simple Baseline",
+      "mae": 62.876119402985076,
+      "rmse": 110.18349010871508,
+      "runtime_sec": 0.002370100002735853,
+      "selected": false,
+      "notes": "Copies observed demand from 168 hours prior; ignores weather shifts and public holidays."
+    },
+    {
+      "model": "Seasonal AR: (1-B^24) AR(1,2,24,168)",
+      "category": "Classical Time-Series (AR, no MA terms)",
+      "mae": 50.54283833700267,
+      "rmse": 76.97598377686404,
+      "runtime_sec": 0.019997700001113117,
+      "selected": false,
+      "notes": "Daily-differenced CLS autoregressive model with 84-day fit window; omits moving-average terms and weather/holiday features."
+    },
+    {
+      "model": "HistGBDT (Calendar + Lags + Past-Only Weather <= D-1 23:00)",
+      "category": "Feature-Based Gradient Boosting",
+      "mae": 47.87385070515199,
+      "rmse": 77.43261758081691,
+      "runtime_sec": 16.805210400023498,
+      "selected": true,
+      "notes": "Selected operational model (-23.9% MAE vs. baseline) using zero day-D weather; trained & rolled in 16.81s on CPU."
+    }
+  ],
+  "tuning_results": [
+    {
+      "setting": "Training Window (HistGBDT)",
+      "variant": "Last 180 days",
+      "mae": 55.18739852150468,
+      "rmse": 92.05155919145454,
+      "runtime_sec": 19.78948609996587,
+      "selected": false
+    },
+    {
+      "setting": "Training Window (HistGBDT)",
+      "variant": "Last 365 days",
+      "mae": 50.54383726384855,
+      "rmse": 83.6215776404158,
+      "runtime_sec": 26.302028500009328,
+      "selected": false
+    },
+    {
+      "setting": "Training Window (HistGBDT)",
+      "variant": "All pre-test history (~22 mo)",
+      "mae": 50.85695105570538,
+      "rmse": 82.34264607803246,
+      "runtime_sec": 35.88265759998467,
+      "selected": true
+    },
+    {
+      "setting": "Lag Features (HistGBDT)",
+      "variant": "Basic lags (24h, 168h)",
+      "mae": 54.76859934761252,
+      "rmse": 84.77941745283529,
+      "runtime_sec": 25.04266220005229,
+      "selected": false
+    },
+    {
+      "setting": "Lag Features (HistGBDT)",
+      "variant": "Extended lags (+48h, 336h, 4wk mean, recent level)",
+      "mae": 50.85695105570538,
+      "rmse": 82.34264607803246,
+      "runtime_sec": 35.88265759998467,
+      "selected": true
+    },
+    {
+      "setting": "Model Depth & Trees (HistGBDT)",
+      "variant": "Shallow (depth=4, trees=200)",
+      "mae": 52.97579994559271,
+      "rmse": 83.41778313611779,
+      "runtime_sec": 12.718443799996749,
+      "selected": false
+    },
+    {
+      "setting": "Model Depth & Trees (HistGBDT)",
+      "variant": "Balanced (depth=6, trees=250)",
+      "mae": 50.85695105570538,
+      "rmse": 82.34264607803246,
+      "runtime_sec": 35.88265759998467,
+      "selected": true
+    },
+    {
+      "setting": "Model Depth & Trees (HistGBDT)",
+      "variant": "Deep (depth=8, trees=300)",
+      "mae": 50.00658567397756,
+      "rmse": 82.29632625852138,
+      "runtime_sec": 65.47558140009642,
+      "selected": false
+    },
+    {
+      "setting": "Seasonal AR Spec & History",
+      "variant": "Daily-diff AR(1,2,24), 28d window (no MA terms)",
+      "mae": 81.12261084278781,
+      "rmse": 133.517999489563,
+      "runtime_sec": 0.03905190003570169,
+      "selected": false
+    },
+    {
+      "setting": "Seasonal AR Spec & History",
+      "variant": "Daily-diff AR(1,2,24), 42d window (no MA terms)",
+      "mae": 80.66466355291857,
+      "rmse": 133.01573109821925,
+      "runtime_sec": 0.02857900003436953,
+      "selected": false
+    },
+    {
+      "setting": "Seasonal AR Spec & History",
+      "variant": "Daily-diff AR(1,2,24,168), 42d window (no MA terms)",
+      "mae": 79.08776821648347,
+      "rmse": 125.66388600780459,
+      "runtime_sec": 0.029949899995699525,
+      "selected": false
+    },
+    {
+      "setting": "Seasonal AR Spec & History",
+      "variant": "Daily-diff AR(1,2,24,168), 84d window (no MA terms)",
+      "mae": 78.2083084050844,
+      "rmse": 124.33107976473887,
+      "runtime_sec": 0.032684899982996285,
+      "selected": true
+    }
+  ],
+  "weather_ablation": [
+    {
+      "regime": "Strict past-only weather (<= D-1 23:00 observed; deployed in app)",
+      "val_mae": 50.85695105570538,
+      "val_rmse": 82.34264607803246,
+      "test_mae": 47.87385070515199,
+      "test_rmse": 77.43261758081691,
+      "used": true
+    },
+    {
+      "regime": "Simulated 6h-block forecast scenario (synthetic proxy; comparison only)",
+      "val_mae": 44.58414251495533,
+      "val_rmse": 71.54235771234393,
+      "test_mae": 39.617179407291225,
+      "test_rmse": 63.33864172071549,
+      "used": false
+    },
+    {
+      "regime": "Oracle actual hourly weather (leaky upper bound; comparison only, NEVER deployed)",
+      "val_mae": 41.555251573013685,
+      "val_rmse": 66.0031770414327,
+      "test_mae": 35.712371471994736,
+      "test_rmse": 56.342737900337724,
+      "used": false
+    }
+  ],
+  "faithfulness_summary": {
+    "shap_max_additivity_error": 1.8189894035458565e-12,
+    "tested_cases": 168,
+    "directional_agreements": 168,
+    "directional_agreement_pct": 100.0,
+    "max_magnitude_discrepancy": 1.4210854715202004e-12,
+    "pearson_correlation": 1.0
+  },
+  "total_pipeline_runtime_sec": 326.0269473999506
+}
