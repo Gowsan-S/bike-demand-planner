@@ -7,9 +7,12 @@ from typing import Any
 
 import numpy as np
 import plotly.graph_objects as go
+import polars as pl
 import streamlit as st
 
-from src.explainer import format_hour
+from src.data import OPERATIONAL_FEATURES
+from src.explainer import WEEKDAY_NAMES, _assess_uncertainty, format_hour
+from src.models import SameHourLastWeekBaseline
 
 PALETTE = {
     "bg": "#F8FAFC",
@@ -664,7 +667,7 @@ def render_sidebar_navigation(
         )
         model_option = st.radio(
             "Which Forecast to Use",
-            options=["Smart Forecast (Best Method — HistGBDT)", "Simple Repeat (Same Hour Last Week)"],
+            options=["Smart Forecast", "Simple Repeat (Same Hour Last Week)"],
             help="Switch between the Smart Forecast and simply repeating the same hour from last week.",
         )
 
@@ -1225,7 +1228,7 @@ def _friendly_model_name(raw_name: str) -> str:
     if "Baseline" in raw_name:
         return "Same Hour Last Week (Simple Repeat)"
     if "Seasonal AR" in raw_name:
-        return "Seasonal Pattern (Day & Week Rhythm)"
+        return "Seasonal AR (Day & Week Rhythm)"
     return "Smart Forecast — HistGBDT (Calendar, Recent Riding & Last Night's Weather)"
 
 
@@ -1242,7 +1245,7 @@ def _friendly_tuning_text(setting: str, variant: str) -> tuple[str, str]:
         "Training Window (HistGBDT)": "How Far Back It Learned (HistGBDT)",
         "Lag Features (HistGBDT)": "Recent Riding History Used (HistGBDT)",
         "Model Depth & Trees (HistGBDT)": "Model Detail & Size (HistGBDT)",
-        "Seasonal AR Spec & History": "Seasonal Pattern Memory Length",
+        "Seasonal AR Spec & History": "Seasonal AR Memory Length",
     }
     variant_map = {
         "Last 180 days": "Past 6 months (180 days)",
@@ -1381,7 +1384,7 @@ def render_model_performance_page(bundle: dict[str, Any]) -> None:
         is_sel = bool(row["selected"])
         cards_3.append(
             {
-                "title": "Smart Forecast — HistGBDT" if is_sel else ("Seasonal Pattern" if "Seasonal AR" in row["model"] else "Same Hour Last Week"),
+                "title": "Smart Forecast — HistGBDT" if is_sel else ("Seasonal AR" if "Seasonal AR" in row["model"] else "Same Hour Last Week"),
                 "value": f"{row['mae']:.2f}",
                 "unit": "avg. miss/hr (MAE)",
                 "subtitle": f"Big-miss score (RMSE): {row['rmse']:.2f} · Took {row['runtime_sec']:.2f}s",
@@ -1429,7 +1432,7 @@ def render_model_performance_page(bundle: dict[str, Any]) -> None:
     render_insight_panel(
         title="Why We Use the Smart Forecast (HistGBDT)",
         body=(
-            "It came closest to real bike counts overall (off by 47.87 bikes/hr on average vs. 50.54 for Seasonal AR and 62.88 for copying last week), "
+            "It came closest to real bike counts overall with an average absolute error of 47.87 bikes per hour (vs. 50.54 for Seasonal AR and 62.88 for copying last week), "
             "finishes all 28 days in under 17 seconds, and lets us explain why tomorrow goes up or down in plain English. "
             "Seasonal AR has a slightly smaller big-miss score (RMSE 76.98 vs. 77.43), while copying last week misses weather and holiday changes."
         ),
@@ -1658,7 +1661,7 @@ def render_validation_page(
     bundle: dict[str, Any],
     df: Any,
     model_key: str,
-    explain_day_fn: Any,
+    explain_day_fn: Any = None,
     eval_summary: dict[str, Any] | None = None,
 ) -> None:
     """Render Workspace 4: Plain-language Accuracy Audit, 28-Day Chart, and Safety Checks."""
@@ -1678,31 +1681,39 @@ def render_validation_page(
         ]
     )
 
+    day_groups = {
+        (k[0] if isinstance(k, tuple) else k): g.sort("hr")
+        for k, g in df.filter(pl.col("dteday").is_in(test_days)).partition_by("dteday", as_dict=True).items()
+    }
+    precomputed_pred = bundle.get("precomputed_pred", {})
+    pretest_stats = bundle["pretest_stats"]
+    gbdt_model = bundle["gbdt_model"]
+    baseline_model = SameHourLastWeekBaseline()
+    is_base = model_key == "Baseline"
+
     daily_audit: list[dict[str, Any]] = []
     for d in test_days:
-        d_df = df.filter(df["dteday"] == d).sort("hr")
+        d_df = day_groups[d]
         obs = d_df["was_observed"].to_numpy()
         act = d_df["cnt"].to_numpy()
-        d_exp = explain_day_fn(
-            dteday_str=d,
-            model_choice=model_key,
-            df=df,
-            pretest_stats=bundle["pretest_stats"],
-            gbdt_model=bundle["gbdt_model"],
-            precomputed_shap=bundle["precomputed_shap"],
-            precomputed_pred=bundle["precomputed_pred"],
-        )
-        p24 = d_exp["pred_24"]
+        if is_base:
+            p24 = baseline_model.predict_from_array(d_df["lag_168"].to_numpy())
+        elif d in precomputed_pred:
+            p24 = np.asarray(precomputed_pred[d], dtype=np.float64)
+        else:
+            p24 = gbdt_model.predict(d_df.select(OPERATIONAL_FEATURES).to_numpy())
         d_mae = float(np.mean(np.abs(act[obs] - p24[obs])))
+        low_conf, reasons = _assess_uncertainty(d_df, df, pretest_stats, is_baseline=is_base)
+        wd_name = WEEKDAY_NAMES[int(d_df["weekday"][0])]
         daily_audit.append(
             {
                 "dteday": d,
-                "weekday": d_exp["weekday_name"],
+                "weekday": wd_name,
                 "pred_tot": float(p24.sum()),
                 "act_tot": float(act.sum()),
                 "day_mae": d_mae,
-                "low_confidence": bool(d_exp["low_confidence"]),
-                "reasons": "; ".join(d_exp["uncertainty_reasons"]) if d_exp["uncertainty_reasons"] else "Normal day",
+                "low_confidence": bool(low_conf),
+                "reasons": "; ".join(reasons) if reasons else "Normal day",
             }
         )
 

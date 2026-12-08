@@ -315,10 +315,11 @@ class TestBikeSharePlanner(unittest.TestCase):
         self.assertIn("LESS CERTAIN", "\n".join(m.value for m in at.markdown))
 
         # Page 2: Model Comparison
+        self.assertEqual(at.radio[0].options[0], "Smart Forecast")
         [b for b in at.sidebar.button if b.label == "Model Comparison"][0].click().run(timeout=30)
         self.assertEqual(len(at.exception), 0)
         mp_md = "\n".join(m.value for m in at.markdown)
-        for token in ["Model Comparison", "HistGBDT", "Seasonal Pattern", "47.87", "50.54", "62.88", "76.98", "77.43", "Weather Allowed"]:
+        for token in ["Model Comparison", "HistGBDT", "Seasonal AR", "average absolute error of 47.87 bikes per hour", "50.54", "62.88", "76.98", "77.43", "Weather Allowed"]:
             self.assertIn(token, mp_md, f"Missing Model Comparison text: {token}")
         self.assertGreaterEqual(len(at.get("plotly_chart")), 3)
 

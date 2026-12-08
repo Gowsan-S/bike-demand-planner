@@ -14,6 +14,8 @@ import streamlit as st
 from src.data import load_prepared_data
 from src.explainer import (
     CONTROLLABLE_DRIVERS,
+    WEEKDAY_NAMES,
+    _assess_uncertainty,
     explain_day,
     get_comparable_days,
     run_counterfactual_check,
@@ -88,33 +90,41 @@ def main() -> None:
         st.error(f"Expected 24 hourly rows for {dteday_str}, found {day_df.height}.")
         st.stop()
 
-    with st.spinner("Preparing tomorrow's hourly forecast and plain-language notes..."):
-        exp = explain_day(
-            dteday_str=dteday_str,
-            model_choice=model_key,
-            df=df,
-            pretest_stats=bundle["pretest_stats"],
-            gbdt_model=bundle["gbdt_model"],
-            precomputed_shap=bundle["precomputed_shap"],
-            precomputed_pred=bundle["precomputed_pred"],
+    exp: dict | None = None
+    if active_page in {"Rolling Forecast", "Explanation"}:
+        with st.spinner("Preparing tomorrow's hourly forecast and plain-language notes..."):
+            exp = explain_day(
+                dteday_str=dteday_str,
+                model_choice=model_key,
+                df=df,
+                pretest_stats=bundle["pretest_stats"],
+                gbdt_model=bundle["gbdt_model"],
+                precomputed_shap=bundle["precomputed_shap"],
+                precomputed_pred=bundle["precomputed_pred"],
+            )
+        weekday_name = exp["weekday_name"]
+        low_confidence = bool(exp["low_confidence"])
+    else:
+        weekday_name = WEEKDAY_NAMES[int(day_df["weekday"][0])]
+        low_confidence, _ = _assess_uncertainty(
+            day_df, df, bundle["pretest_stats"], is_baseline=(model_key == "Baseline")
         )
-
-    actual_24 = day_df["cnt"].to_numpy()
-    pred_24 = exp["pred_24"]
-    obs_mask = day_df["was_observed"].to_numpy()
-    day_mae = float(np.mean(np.abs(actual_24[obs_mask] - pred_24[obs_mask])))
 
     page_meta = {p[0]: p[1] for p in PAGES}
     render_top_bar(
         page_title=active_page,
         page_subtitle=page_meta.get(active_page, "Daily Bike Demand & Dispatch Guide"),
         dteday_str=dteday_str,
-        weekday_name=exp["weekday_name"],
+        weekday_name=weekday_name,
         model_key=model_key,
-        low_confidence=bool(exp["low_confidence"]),
+        low_confidence=low_confidence,
     )
 
-    if active_page == "Rolling Forecast":
+    if active_page == "Rolling Forecast" and exp is not None:
+        actual_24 = day_df["cnt"].to_numpy()
+        pred_24 = exp["pred_24"]
+        obs_mask = day_df["was_observed"].to_numpy()
+        day_mae = float(np.mean(np.abs(actual_24[obs_mask] - pred_24[obs_mask])))
         render_daily_forecast_page(
             exp=exp,
             actual_24=actual_24,
@@ -126,7 +136,7 @@ def main() -> None:
         )
     elif active_page == "Model Comparison":
         render_model_performance_page(bundle)
-    elif active_page == "Explanation":
+    elif active_page == "Explanation" and exp is not None:
         render_explainability_page(
             exp=exp,
             dteday_str=dteday_str,
